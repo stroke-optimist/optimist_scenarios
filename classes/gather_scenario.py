@@ -18,6 +18,20 @@ def build_treatment_times(df_geo, series_pathway, df_col_setup):
     return df_geo
 
 
+def check_treatment_times(df_lsoa_times, df_time_combos,
+                          treatment_time_pairs):
+    """
+    Assumes that df_time_combos and time pairs are both in the order
+    [time to ivt, time to mt].
+    """
+    for time_pair in treatment_time_pairs:
+        vals = df_lsoa_times[time_pair].drop_duplicates().values
+        a = [p for p in vals if p not in df_time_combos.values]
+        if len(a) > 0:
+            m = f'Missing treatment time pair(s) for columns {time_pair}.'
+            raise ValueError(m)
+
+
 def merge_in_outcomes(df_lsoa, df_outcomes, cols_times_lsoa, cols_times_outcomes, scen=''):
     """Gather outcomes that match the times in the LSOA-level data.
     """
@@ -87,3 +101,38 @@ def merge_in_all_outcomes(df_lsoa, df_outcomes, scenarios_here):
                 scen=scen
             )
     return df_lsoa
+
+
+def aggregate_results(df_lsoa, col_group, col_admissions):
+    """Now calculate the unit-level results using an admissions-weighted average of the LSOA:
+    """
+    df_region = df_lsoa.copy()
+    # Pick out numeric column excluding the admissions and excluding
+    # any unit flags.
+    cols_numeric = list(df_region.select_dtypes(include=np.number).columns)
+    cols_numeric = [c for c in cols_numeric if
+                    ('multiple_same_time' not in c) & (c != col_admissions)]
+
+    # Check whether the requested region exists in the data.
+    # If it doesn't, create a new column so that all rows are combined.
+    if col_group in df_region.columns:
+        pass
+    else:
+        df_region[col_group] = col_group
+    
+    # Convert all numeric columns to be admissions-weighted:
+    df_region[cols_numeric] = (
+        df_region[cols_numeric].mul(df_region[col_admissions], axis='rows'))
+    # Now combine admissions-weighted values by region:
+    df_region = df_region.groupby(col_group).sum(numeric_only=True)
+    # Remove the admissions weighting:
+    df_region[cols_numeric] = (
+        df_region[cols_numeric].div(df_region[col_admissions], axis='rows'))
+
+    # Round all results:
+    cols_time = [c for c in cols_numeric if 'time' in c]
+    df_region[cols_time] = df_region[cols_time].round(2)
+    cols_outcomes = [c for c in cols_numeric if ('mrs' in c) | ('util' in c)]
+    df_region[cols_outcomes] = df_region[cols_outcomes].round(5)
+    
+    return df_region
